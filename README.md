@@ -218,7 +218,7 @@ Notes:
 
 ## Current status
 
-This repository currently exposes the data-loading and topology-analysis layer of the larger simulation workflow. It already includes dataclasses for partitioning, noise configuration, and decoding results, which suggests the package is being built out toward distributed simulation and decoding experiments.
+This repository currently exposes the data-loading and topology-analysis layer of the larger simulation workflow. It already includes dataclasses for partitioning, noise configuration, and decoding results, the package is being built out toward distributed simulation and decoding experiments.
 
 ## License
 
