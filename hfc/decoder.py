@@ -91,16 +91,22 @@ def build_and_decode(
     Returns:
         DecodingResult with full metadata.
     """
-    if partition is not None and noise.p_nonlocal is not None:
+    # Clamp noise probabilities to max valid DEPOLARIZE2 range (15/16)
+    max_p = 15.0 / 16.0 - 1e-6
+    p_local = min(noise.p_local, max_p)
+    p_nonlocal = min(noise.p_nonlocal, max_p) if noise.p_nonlocal is not None else None
+    clamped_noise = NoiseConfig(p_local=p_local, p_nonlocal=p_nonlocal)
+
+    if partition is not None and clamped_noise.p_nonlocal is not None:
         circuit = build_distributed_circuit(
             lattice,
             partition,
             rounds=rounds,
-            p_local=noise.p_local,
-            p_nonlocal=noise.p_nonlocal,
+            p_local=clamped_noise.p_local,
+            p_nonlocal=clamped_noise.p_nonlocal,
         )
     else:
-        circuit = build_floquet_circuit(lattice, rounds=rounds, noise=noise)
+        circuit = build_floquet_circuit(lattice, rounds=rounds, noise=clamped_noise)
 
     return decode_circuit(
         circuit,
