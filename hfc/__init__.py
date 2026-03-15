@@ -15,6 +15,12 @@ from hfc.types import (
 )
 from hfc.lattice_gen import load_fahimniya_lattice
 from hfc.circuit_builder import build_floquet_circuit, build_distributed_circuit
+from hfc.partitioner_baseline import (
+    classify_edges,
+    partition_metis,
+    partition_quality,
+    partition_spectral_bisection,
+)
 
 __all__ = [
     "COLOR_BLUE",
@@ -29,4 +35,8 @@ __all__ = [
     "load_fahimniya_lattice",
     "build_floquet_circuit",
     "build_distributed_circuit",
+    "classify_edges",
+    "partition_metis",
+    "partition_quality",
+    "partition_spectral_bisection",
 ]
