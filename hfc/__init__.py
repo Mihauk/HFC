@@ -21,6 +21,13 @@ from hfc.partitioner_baseline import (
     partition_quality,
     partition_spectral_bisection,
 )
+from hfc.partitioner_qec import (
+    QECCostWeights,
+    compute_qec_cost,
+    partition_dual_seeded,
+    partition_metis_fm,
+    partition_simulated_annealing,
+)
 
 __all__ = [
     "COLOR_BLUE",
@@ -39,4 +46,9 @@ __all__ = [
     "partition_metis",
     "partition_quality",
     "partition_spectral_bisection",
+    "QECCostWeights",
+    "compute_qec_cost",
+    "partition_dual_seeded",
+    "partition_metis_fm",
+    "partition_simulated_annealing",
 ]
