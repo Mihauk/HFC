@@ -28,6 +28,13 @@ from hfc.partitioner_qec import (
     partition_metis_fm,
     partition_simulated_annealing,
 )
+from hfc.decoder import (
+    build_and_decode,
+    compare_partitions,
+    decode_circuit,
+    sweep_noise,
+    sweep_rounds,
+)
 
 __all__ = [
     "COLOR_BLUE",
@@ -51,4 +58,9 @@ __all__ = [
     "partition_dual_seeded",
     "partition_metis_fm",
     "partition_simulated_annealing",
+    "build_and_decode",
+    "compare_partitions",
+    "decode_circuit",
+    "sweep_noise",
+    "sweep_rounds",
 ]
