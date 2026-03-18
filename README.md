@@ -1,225 +1,231 @@
-# HFC
+# HFC — Distributed Hyperbolic Floquet Code Simulator
 
-Simulation framework for distributed hyperbolic Floquet codes.
+A Python simulation pipeline for **distributed hyperbolic Floquet codes** with **QEC-aware graph partitioning**. This framework reproduces the distributed QEC results of Sutcliffe et al. [[1]](#references), replaces their QEC-agnostic recursive spectral bisection with novel QEC-aware partitioning strategies, and quantifies the resulting threshold and sub-threshold improvements.
 
-This repository provides Python utilities for loading hyperbolic Floquet code lattices, validating their combinatorial structure, converting them into graph representations, and loading pre-generated Stim circuits for simulation workflows.
+Built on top of Stim [[2]](#references) for circuit simulation and PyMatching [[3]](#references) for MWPM decoding, the package provides an end-to-end workflow: lattice loading, Floquet circuit construction, graph partitioning, decoding, and threshold analysis.
 
-## Features
+## Supported Codes
 
-- Load supported hyperbolic Floquet code families from bundled/external dataset layouts
-- Validate lattice structure for `{8,3}` tilings
-- Convert lattices into `networkx` graphs for downstream analysis and partitioning
-- Map edges to plaquettes and logical loops for QEC-aware workflows
-- Load pre-built Stim circuits generated from external hyperbolic Floquet datasets
-- Ship test coverage for lattice loading and topological consistency checks
+Hyperbolic Floquet codes on `{8,8,8}` colour codes from the `{8,3}` hyperbolic tiling, using lattice data from Fahimniya et al. [[4]](#references) and circuit data from Higgott & Breuckmann [[5]](#references):
 
-## Supported codes
+| Code | n | k | d | Genus | Edges | Faces |
+|------|---|---|---|-------|-------|-------|
+| H16 | 16 | 4 | 2 | 2 | 24 | 6 |
+| H64 | 64 | 10 | 4 | 5 | 96 | 24 |
+| H144 | 144 | 20 | 6 | 10 | 216 | 54 |
+| H400 | 400 | 52 | 8 | 26 | 600 | 150 |
+| H2160 | 2160 | 272 | 10 | 136 | 3240 | 810 |
 
-The current built-in code metadata includes:
+## Architecture
 
-| Code | Parameters |
-| --- | --- |
-| `H16` | `[[16, 4, 2]]` |
-| `H64` | `[[64, 10, 4]]` |
-| `H144` | `[[144, 20, 6]]` |
-| `H400` | `[[400, 52, 8]]` |
-| `H2160` | `[[2160, 272, 10]]` |
-
-## Project layout
+Six modules forming a complete simulation pipeline:
 
 ```text
-.
-├── hfc/
-│   ├── lattice_gen.py   # lattice + circuit loading helpers
-│   ├── types.py         # shared dataclasses
-│   └── utils.py         # parsing and filesystem helpers
-├── tests/               # lattice validation tests
-├── data/
-│   ├── fahimniya/       # expected clone of HyperbolicFloquetQECC data
-│   └── higgott/         # expected clone of hyperbolic-floquet-data
-└── pyproject.toml
+lattice_gen.py ──> circuit_builder.py ──> decoder.py ──> analysis.py
+                         │                    │
+               partitioner_baseline.py   partitioner_qec.py
 ```
 
-## Requirements
+| Module | Purpose |
+|--------|---------|
+| **`lattice_gen.py`** | Load Fahimniya lattice data and Higgott Stim circuits; build NetworkX graphs |
+| **`circuit_builder.py`** | Construct Stim Floquet circuits with MPP-based colour measurements, detectors, and observables; support uniform and distributed (non-local) noise via `DEPOLARIZE2` |
+| **`partitioner_baseline.py`** | Reproduce the Sutcliffe et al. [[1]](#references) baseline: METIS k-way partitioning and recursive spectral bisection (Fiedler vector) with QPU size constraints |
+| **`partitioner_qec.py`** | **Novel contribution**: QEC-aware partitioning with multi-objective cost function, METIS+FM refinement, simulated annealing, and dual-graph seeded strategies |
+| **`decoder.py`** | MWPM decoding via PyMatching [[3]](#references) with non-uniform edge weights; noise sweeps and partition comparison utilities |
+| **`analysis.py`** | Threshold estimation (1D and 2D sweeps), error suppression fitting (Lambda), MegaQuOp resource estimates, and publication-quality plotting |
 
-- Python `3.11+`
-- Core Python dependencies are declared in `pyproject.toml`
-- External lattice/circuit datasets are expected on disk for the full workflow
+## QEC-Aware Cost Function
 
-Primary runtime dependencies:
+The novel QEC-aware partitioning minimises a weighted cost over four objectives:
 
-- `stim`
-- `pymatching`
-- `numpy`
-- `scipy`
-- `networkx`
-- `pymetis`
-- `matplotlib`
-- `joblib`
+```
+C(P) = alpha * C_cut + beta * C_stab + gamma * C_logical + delta * C_seam
+```
+
+| Term | Description |
+|------|-------------|
+| `C_cut` | Total number of non-local (inter-QPU) edges |
+| `C_stab` | Stabiliser fragmentation: sum of `frag(f)^2` over plaquettes, where `frag(f)` counts distinct QPUs touching face `f` minus one |
+| `C_logical` | Logical operator exposure: boundary crossings for non-contractible loops |
+| `C_seam` | Seam clustering: sum of `nl(v)^2` over vertices to spread boundary load evenly |
+
+Three optimisation strategies are provided:
+1. **METIS + Fiduccia-Mattheyses refinement** — fast incremental boundary swaps with delta-cost computation
+2. **Simulated annealing** — Metropolis criterion with geometric cooling
+3. **Dual-graph seeded partitioning** — partition the face graph first to preserve stabiliser integrity
 
 ## Installation
 
-Clone the repository and install it in editable mode:
-
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/Mihauk/HFC.git
 cd HFC
 python -m venv .venv
 source .venv/bin/activate
 pip install -e .[dev]
 ```
 
-## External data dependencies
+### Requirements
 
-This package expects two research-data repositories to be available locally:
+- Python 3.11+
+- Runtime: `stim`, `pymatching`, `numpy`, `scipy`, `networkx`, `pymetis`, `matplotlib`, `joblib`
+- Development: `pytest`, `jupyter`, `black`, `ruff`, `mypy`
 
-### 1. Fahimniya lattice data
+## External Data Dependencies
 
-Used by `load_fahimniya_lattice(...)`.
+### 1. Fahimniya Lattice Data
 
-Expected location:
-
-```text
-data/fahimniya/
-```
-
-Repository referenced by the code:
-
-- `https://github.com/fahimniya/HyperbolicFloquetQECC`
-
-The loader looks for code lattices under:
-
-```text
-data/fahimniya/Lattices/Octagonal/distance-maximizing/<CODE_NAME>
-```
-
-### 2. Higgott Stim circuit data
-
-Used by `load_higgott_circuit(...)`.
-
-Expected location:
-
-```text
-data/higgott/
-```
-
-Repository referenced by the code:
-
-- `https://github.com/oscarhiggott/hyperbolic-floquet-data`
-
-The circuit loader looks under:
-
-```text
-data/higgott/circuits/8.8.8/
-```
-
-## Quick start
-
-### Load and validate a lattice
-
-```python
-from hfc.lattice_gen import load_fahimniya_lattice
-
-lattice = load_fahimniya_lattice("H16")
-errors = lattice.validate()
-
-print(lattice.n_qubits)     # 16
-print(lattice.k_logical)    # 4
-print(lattice.distance)     # 2
-print(errors)               # []
-```
-
-### Build a graph view
-
-```python
-from hfc.lattice_gen import build_networkx_graph, load_fahimniya_lattice
-
-lattice = load_fahimniya_lattice("H64")
-graph = build_networkx_graph(lattice)
-
-print(graph.number_of_nodes())
-print(graph.number_of_edges())
-```
-
-### Inspect logical-loop structure
-
-```python
-from hfc.lattice_gen import (
-    get_edge_to_faces,
-    get_loop_edge_weights,
-    get_loops_as_edge_indices,
-    load_fahimniya_lattice,
-)
-
-lattice = load_fahimniya_lattice("H16")
-
-edge_to_faces = get_edge_to_faces(lattice)
-loop_edges = get_loops_as_edge_indices(lattice)
-loop_weights = get_loop_edge_weights(lattice)
-```
-
-### List available codes
-
-```python
-from hfc.lattice_gen import list_available_codes
-
-print(list_available_codes())
-```
-
-### Load a pre-generated Stim circuit
-
-```python
-from hfc.lattice_gen import load_higgott_circuit
-
-circuit = load_higgott_circuit(
-    n_qubits=16,
-    k_logical=4,
-    fine_graining=1,
-    basis="Z",
-    noise_model="SDEM3",
-    p=0.0,
-    num_sub_rounds=96,
-)
-
-print(circuit.num_qubits)
-```
-
-## Public API
-
-### `hfc.lattice_gen`
-
-- `load_fahimniya_lattice(code_name, data_dir=None)` loads a lattice into `LatticeData`
-- `build_networkx_graph(lattice)` converts a lattice to a `networkx.Graph`
-- `get_edge_to_faces(lattice)` maps each edge to its incident plaquettes
-- `get_loops_as_edge_indices(lattice)` converts logical loops into edge-index form
-- `get_loop_edge_weights(lattice)` counts how often each edge appears in nontrivial loops
-- `load_higgott_circuit(...)` loads a matching `.stim` circuit from local circuit data
-- `list_available_codes(data_dir=None)` enumerates discovered lattices
-
-### `hfc.types`
-
-- `LatticeData` stores geometry, coloring, faces, and logical-loop metadata
-- `PartitionData` stores graph partition assignments and cut-edge statistics
-- `NoiseConfig` stores local/nonlocal noise parameters
-- `DecodingResult` stores logical error counts and derived rates
-
-## Running tests
-
-Run the test suite with:
+Lattice adjacency matrices, plaquettes, and non-trivial loops from the `HyperbolicFloquetQECC` repository [[4]](#references).
 
 ```bash
-pytest
+# Clone into data/fahimniya/
+git clone https://github.com/fahimniya/HyperbolicFloquetQECC data/fahimniya
 ```
 
-Notes:
+Expected structure: `data/fahimniya/Lattices/Octagonal/distance-maximizing/{H16,H64,...}/`
 
-- Tests that require lattice data are skipped automatically when `data/fahimniya` is missing
-- The current test suite focuses on lattice loading, structural validation, and Euler-characteristic checks
+### 2. Higgott Circuit Data
 
-## Current status
+Pre-built Stim circuits from the `hyperbolic-floquet-data` repository [[5]](#references).
 
-This repository currently exposes the data-loading and topology-analysis layer of the larger simulation workflow. It already includes dataclasses for partitioning, noise configuration, and decoding results, the package is being built out toward distributed simulation and decoding experiments.
+```bash
+# Clone into data/higgott/
+git clone https://github.com/oscarhiggott/hyperbolic-floquet-data data/higgott
+```
+
+Expected structure: `data/higgott/circuits/8.8.8/`
+
+## Quick Start
+
+### Load a lattice and build a Floquet circuit
+
+```python
+from hfc import load_fahimniya_lattice, build_floquet_circuit, NoiseConfig
+
+lattice = load_fahimniya_lattice("H64")
+circuit = build_floquet_circuit(lattice, rounds=8, noise=NoiseConfig(p_local=1e-3))
+
+print(f"{circuit.num_qubits} qubits, {circuit.num_detectors} detectors, "
+      f"{circuit.num_observables} observables")
+```
+
+### Partition and decode with distributed noise
+
+```python
+from hfc import (
+    load_fahimniya_lattice, partition_spectral_bisection,
+    build_and_decode, NoiseConfig,
+)
+
+lattice = load_fahimniya_lattice("H64")
+partition = partition_spectral_bisection(lattice, seed=42)
+result = build_and_decode(
+    lattice, rounds=8,
+    noise=NoiseConfig(p_local=1e-3, p_nonlocal=1e-2),
+    partition=partition, n_shots=10_000,
+)
+print(f"Logical error rate: {result.logical_error_rate:.4f}")
+```
+
+### QEC-aware partitioning
+
+```python
+from hfc import (
+    load_fahimniya_lattice, QECCostWeights,
+    partition_simulated_annealing, compute_qec_cost,
+)
+
+lattice = load_fahimniya_lattice("H64")
+weights = QECCostWeights(alpha=1.0, beta=2.0, gamma=1.5, delta=0.5)
+partition = partition_simulated_annealing(
+    lattice, n_partitions=4, weights=weights, seed=42,
+)
+cost, breakdown = compute_qec_cost(lattice, partition.membership, weights)
+print(f"QEC cost: {cost:.1f} (cut={breakdown['C_cut']:.0f}, "
+      f"stab={breakdown['C_stab']:.0f}, logical={breakdown['C_logical']:.0f})")
+```
+
+### Threshold analysis
+
+```python
+import numpy as np
+from hfc import load_fahimniya_lattice, partition_spectral_bisection, sweep_1d_threshold
+
+lattice = load_fahimniya_lattice("H64")
+partition = partition_spectral_bisection(lattice, seed=42)
+
+result = sweep_1d_threshold(
+    lattice, partition,
+    p_values=np.logspace(-3.5, -1.5, 10),
+    p_nonlocal_ratio=10.0, n_rounds=4, n_shots=10_000,
+)
+```
+
+## Notebooks
+
+Interactive Jupyter notebooks demonstrate each module:
+
+| Notebook | Description |
+|----------|-------------|
+| `01_lattice_exploration.ipynb` | Lattice loading, validation, and graph visualisation |
+| `02_circuit_builder.ipynb` | Floquet circuit construction and noise models |
+| `03_partitioner_baseline.ipynb` | Spectral bisection and METIS baseline reproduction |
+| `04_partitioner_qec.ipynb` | QEC-aware partitioning strategies and cost analysis |
+| `05_decoder.ipynb` | MWPM decoding with uniform and distributed noise |
+| `06_analysis.ipynb` | Threshold estimation, Lambda fitting, and publication plots |
+
+## Running Tests
+
+```bash
+pytest                    # 129 tests
+pytest --cov=hfc          # with coverage
+pytest -k "test_decoder"  # run subset
+```
+
+Tests requiring lattice data are skipped automatically when `data/fahimniya/` is absent.
+
+## Project Layout
+
+```text
+.
+├── hfc/
+│   ├── __init__.py               # public API re-exports
+│   ├── types.py                  # LatticeData, PartitionData, NoiseConfig, DecodingResult
+│   ├── utils.py                  # file parsing and filesystem helpers
+│   ├── lattice_gen.py            # lattice loading, graph construction, circuit loading
+│   ├── circuit_builder.py        # Stim Floquet circuit builder with MPP measurements
+│   ├── partitioner_baseline.py   # METIS + recursive spectral bisection
+│   ├── partitioner_qec.py        # QEC-aware partitioning (novel)
+│   ├── decoder.py                # PyMatching MWPM decoder wrapper
+│   └── analysis.py               # threshold sweeps, fitting, plotting
+├── tests/                        # 129 unit and integration tests
+├── notebooks/                    # 6 interactive Jupyter notebooks
+├── data/
+│   ├── fahimniya/                # Fahimniya lattice data (external)
+│   └── higgott/                  # Higgott Stim circuit data (external)
+└── pyproject.toml
+```
+
+## References
+
+1. **Sutcliffe, J. M., Sheridan, L., Stace, T. M., & Nautrup, H. P.** (2025). Hyperbolic Floquet Codes in a Distributed Architecture. *arXiv:2501.14029v3*. [https://arxiv.org/abs/2501.14029](https://arxiv.org/abs/2501.14029)
+
+2. **Gidney, C.** (2021). Stim: a fast stabilizer circuit simulator. *Quantum*, 5, 497. [https://github.com/quantumlib/Stim](https://github.com/quantumlib/Stim)
+
+3. **Higgott, O.** (2023). PyMatching: A Python package for decoding quantum codes with minimum-weight perfect matching. *ACM Transactions on Quantum Computing*, 4(1), 1-16. [https://github.com/oscarhiggott/PyMatching](https://github.com/oscarhiggott/PyMatching)
+
+4. **Fahimniya, A., Hosseinidehaj, N., & Sanders, B. C.** (2025). Hyperbolic Floquet quantum error correcting codes. *Quantum*, 9, 1608. [https://github.com/fahimniya/HyperbolicFloquetQECC](https://github.com/fahimniya/HyperbolicFloquetQECC)
+
+5. **Higgott, O. & Breuckmann, N. P.** (2024). Constructions and performance of hyperbolic and semi-hyperbolic Floquet codes. *PRX Quantum*, 5, 040327. [https://github.com/oscarhiggott/hyperbolic-floquet-data](https://github.com/oscarhiggott/hyperbolic-floquet-data)
+
+6. **Karypis, G. & Kumar, V.** (1998). A fast and high quality multilevel scheme for partitioning irregular graphs. *SIAM Journal on Scientific Computing*, 20(1), 359-392.
+
+7. **Newman, M. E. J.** (2018). *Networks*. Oxford University Press.
 
 ## License
 
 MIT
+
+## Author
+
+Abhishek Raj — Postdoctoral Associate, Computer Science, Stony Brook University (SUNY)
