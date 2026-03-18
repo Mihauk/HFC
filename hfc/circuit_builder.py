@@ -433,7 +433,7 @@ def _gf2_rank(M: np.ndarray) -> int:
 def _compute_observables_nullspace(
     det_circuit: stim.Circuit,
     k_logical: int,
-    n_shots: int = 500,
+    n_shots: int = 2000,
 ) -> list[list[int]]:
     """Compute observable measurement indices using GF(2) null space analysis.
 
@@ -639,6 +639,124 @@ def _add_observables(circuit: stim.Circuit, obs_meas_indices: list[list[int]]) -
         circuit.append("OBSERVABLE_INCLUDE", rec_targets, obs_idx)
 
 
+def _translate_obs_indices(
+    obs_meas_indices: list[list[int]],
+    ref_rounds: int,
+    target_rounds: int,
+    m: int,
+    n: int,
+) -> list[list[int]]:
+    """Translate observable measurement indices from ref_rounds to target_rounds.
+
+    Observable indices reference measurements in the circuit. When changing
+    the round count, edge measurement indices shift and terminal measurement
+    indices shift. This function converts indices computed at ref_rounds to
+    be valid at target_rounds.
+
+    Each observable measurement index falls into one of:
+    - Edge measurement: sub_round * m + position, where sub_round < 3*ref_rounds
+    - Terminal measurement: 3*ref_rounds * m + qubit_id
+
+    For the target circuit, we translate edge measurement indices by expressing
+    them as (sub_round_offset_from_end, position) and then mapping to the
+    target circuit's sub-rounds. Terminal indices are similarly remapped.
+
+    Args:
+        obs_meas_indices: Observable indices computed at ref_rounds.
+        ref_rounds: Round count where observables were computed.
+        target_rounds: Desired round count.
+        m: Measurements per sub-round (edges per color).
+        n: Number of data qubits (terminal measurements).
+
+    Returns:
+        Translated observable indices for target_rounds circuit.
+    """
+    if ref_rounds == target_rounds:
+        return obs_meas_indices
+
+    ref_total_sr = 3 * ref_rounds
+    target_total_sr = 3 * target_rounds
+    ref_edge_meas = ref_total_sr * m
+    target_edge_meas = target_total_sr * m
+
+    translated = []
+    for indices in obs_meas_indices:
+        new_indices = []
+        for idx in indices:
+            if idx >= ref_edge_meas:
+                # Terminal measurement: qubit_id = idx - ref_edge_meas
+                qubit_id = idx - ref_edge_meas
+                new_indices.append(target_edge_meas + qubit_id)
+            else:
+                # Edge measurement: sub_round = idx // m, position = idx % m
+                sr = idx // m
+                pos = idx % m
+                # Express as offset from end of sub-rounds
+                offset_from_end = ref_total_sr - sr
+                target_sr = target_total_sr - offset_from_end
+                if target_sr >= 0:
+                    new_indices.append(target_sr * m + pos)
+                # If target_sr < 0, this sub-round doesn't exist in the
+                # target circuit (target has fewer rounds). Skip it.
+        translated.append(new_indices)
+
+    return translated
+
+
+def _validate_observables_on_circuit(
+    noisy_circuit: stim.Circuit,
+    obs_meas_indices: list[list[int]],
+) -> list[list[int]]:
+    """Validate observables by checking DEM compilation.
+
+    Incrementally adds each candidate observable and keeps only those
+    that don't cause non-determinism errors.
+
+    Args:
+        noisy_circuit: Circuit with noise but no observables.
+        obs_meas_indices: Candidate observable measurement indices.
+
+    Returns:
+        List of valid observable measurement indices.
+    """
+    import logging
+    logger = logging.getLogger(__name__)
+
+    valid_obs: list[list[int]] = []
+    current_total = noisy_circuit.num_measurements
+
+    for i, indices in enumerate(obs_meas_indices):
+        test_circuit = noisy_circuit.copy()
+        # Add all previously validated observables
+        for j, prev_indices in enumerate(valid_obs):
+            rec_targets = [
+                stim.target_rec(idx - current_total)
+                for idx in prev_indices
+            ]
+            test_circuit.append("OBSERVABLE_INCLUDE", rec_targets, j)
+        # Add candidate observable
+        rec_targets = [
+            stim.target_rec(idx - current_total)
+            for idx in indices
+        ]
+        test_circuit.append("OBSERVABLE_INCLUDE", rec_targets, len(valid_obs))
+
+        try:
+            test_circuit.detector_error_model(decompose_errors=True)
+            valid_obs.append(indices)
+        except ValueError:
+            logger.debug("Observable L%d is non-deterministic, skipping", i)
+
+    if len(valid_obs) < len(obs_meas_indices):
+        logger.warning(
+            "Dropped %d/%d non-deterministic observables",
+            len(obs_meas_indices) - len(valid_obs),
+            len(obs_meas_indices),
+        )
+
+    return valid_obs
+
+
 def build_floquet_circuit(
     lattice: LatticeData,
     rounds: int = 6,
@@ -683,7 +801,11 @@ def build_floquet_circuit(
     face_groups = _classify_faces(lattice)
     face_edge_pos = _get_face_edge_positions(lattice, color_edge_order)
 
-    # Step 1: Build noiseless circuit to compute observables
+    m = lattice.n_edges_per_color
+    n = lattice.n_qubits
+
+    # Step 1: Build noiseless circuit at target round count for observable
+    # computation via GF(2) null space.
     noiseless_circuit = _build_circuit_core(
         lattice, rounds, color_edge_order, color_edge_pairs,
         face_groups, face_edge_pos,
@@ -703,7 +825,45 @@ def build_floquet_circuit(
     else:
         circuit = noiseless_circuit
 
-    # Step 4: Add observable annotations
+    # Step 4: Validate observables on the noisy circuit and filter
+    # out any that are non-deterministic. The GF(2) null space approach
+    # can produce "accidental" null vectors (deterministic for the specific
+    # initial state but not algebraically deterministic) especially at
+    # higher round counts. Validation catches and removes these.
+    if noise is not None and noise.p_local > 0:
+        valid_obs = _validate_observables_on_circuit(circuit, obs_meas_indices)
+
+        # If we lost too many observables, try computing from a reference
+        # circuit (rounds=6) and translating. This gives observables with
+        # different structure that may survive validation better.
+        _OBS_REFERENCE_ROUNDS = 6
+        if len(valid_obs) < lattice.k_logical and rounds > _OBS_REFERENCE_ROUNDS:
+            ref_circuit = _build_circuit_core(
+                lattice, _OBS_REFERENCE_ROUNDS, color_edge_order,
+                color_edge_pairs, face_groups, face_edge_pos,
+            )
+            ref_obs = _compute_observables_nullspace(
+                ref_circuit, lattice.k_logical
+            )
+            translated_obs = _translate_obs_indices(
+                ref_obs, _OBS_REFERENCE_ROUNDS, rounds, m, n
+            )
+            # Validate the translated candidates, only keep ones
+            # independent of what we already have
+            extra_valid = _validate_observables_on_circuit(
+                circuit, translated_obs
+            )
+            # Merge: add translated observables not already found
+            for obs in extra_valid:
+                if len(valid_obs) >= lattice.k_logical:
+                    break
+                # Check for independence (simple: not identical)
+                if obs not in valid_obs:
+                    valid_obs.append(obs)
+
+        obs_meas_indices = valid_obs
+
+    # Step 5: Add observable annotations
     _add_observables(circuit, obs_meas_indices)
 
     return circuit
