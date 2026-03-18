@@ -35,6 +35,23 @@ from hfc.decoder import (
     sweep_noise,
     sweep_rounds,
 )
+from hfc.analysis import (
+    GridPoint,
+    ThresholdResult,
+    LambdaFit,
+    compare_partition_strategies,
+    extract_threshold_curve,
+    fit_error_suppression,
+    megaquop_resources,
+    physical_qubit_ler,
+    plot_error_vs_rounds,
+    plot_lambda_scaling,
+    plot_partition_comparison_bar,
+    plot_pseudothreshold_2d,
+    plot_threshold_comparison,
+    sweep_1d_threshold,
+    sweep_2d_threshold,
+)
 
 __all__ = [
     "COLOR_BLUE",
@@ -63,4 +80,19 @@ __all__ = [
     "decode_circuit",
     "sweep_noise",
     "sweep_rounds",
+    "GridPoint",
+    "ThresholdResult",
+    "LambdaFit",
+    "compare_partition_strategies",
+    "extract_threshold_curve",
+    "fit_error_suppression",
+    "megaquop_resources",
+    "physical_qubit_ler",
+    "plot_error_vs_rounds",
+    "plot_lambda_scaling",
+    "plot_partition_comparison_bar",
+    "plot_pseudothreshold_2d",
+    "plot_threshold_comparison",
+    "sweep_1d_threshold",
+    "sweep_2d_threshold",
 ]
